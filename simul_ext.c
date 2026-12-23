@@ -18,6 +18,9 @@ void Directorio(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos);
 int Renombrar(EXT_ENTRADA_DIR *directorio, char *nombreantiguo, char *nombrenuevo);
 int Imprimir(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos,
              EXT_DATOS *memdatos, char *nombre);
+int Borrar(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos,
+           EXT_BYTE_MAPS *ext_bytemaps, EXT_SIMPLE_SUPERBLOCK *ext_superblock,
+           char *nombre);
 void Grabarinodosydirectorio(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos, FILE *fich);
 void GrabarByteMaps(EXT_BYTE_MAPS *ext_bytemaps, FILE *fich);
 void GrabarSuperBloque(EXT_SIMPLE_SUPERBLOCK *ext_superblock, FILE *fich);
@@ -90,8 +93,11 @@ int main()
         error = 0;
         if (strcmp(orden, "rename") == 0)
             error = Renombrar(directorio, argumento1, argumento2);
+        if (strcmp(orden, "remove") == 0)
+            error = Borrar(directorio, &ext_blq_inodos, &ext_bytemaps, &ext_superblock,
+                           argumento1);
 
-        // Escritura de metadatos en el comando rename
+        // Escritura de metadatos en comandos rename y remove
         if (error == 0) {
             Grabarinodosydirectorio(directorio, &ext_blq_inodos, fent);
             GrabarByteMaps(&ext_bytemaps, fent);
@@ -124,12 +130,12 @@ int ComprobarComando(char *strcomando, char *orden, char *argumento1, char *argu
     if (strcmp(orden, "info") == 0 || strcmp(orden, "bytemaps") == 0 ||
         strcmp(orden, "dir") == 0 || strcmp(orden, "salir") == 0)
         necesarios = 1;
-    else if (strcmp(orden, "imprimir") == 0)
+    else if (strcmp(orden, "imprimir") == 0 || strcmp(orden, "remove") == 0)
         necesarios = 2;
     else if (strcmp(orden, "rename") == 0)
         necesarios = 3;
     else {
-        printf("ERROR: Comando ilegal [bytemaps,dir,info,imprimir,rename,salir]\n");
+        printf("ERROR: Comando ilegal [bytemaps,dir,info,imprimir,rename,remove,salir]\n");
         return 1;
     }
 
@@ -251,6 +257,39 @@ int Imprimir(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos,
     // El último bloque no suele estar lleno, el texto acaba en size_fichero
     texto[inodo->size_fichero] = '\0';
     puts(texto);
+    return 0;
+}
+
+/* Comando remove: libera bloques, inodo y entrada. El contenido no se borra */
+int Borrar(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos,
+           EXT_BYTE_MAPS *ext_bytemaps, EXT_SIMPLE_SUPERBLOCK *ext_superblock,
+           char *nombre)
+{
+    EXT_SIMPLE_INODE *inodo;
+    int i, ninodo;
+    int pos = BuscaFich(directorio, nombre);
+
+    if (pos == -1) {
+        printf("ERROR: Fichero %s no encontrado\n", nombre);
+        return -1;
+    }
+    ninodo = directorio[pos].dir_inodo;
+    inodo = &inodos->blq_inodos[ninodo];
+
+    for (i = 0; i < MAX_NUMS_BLOQUE_INODO; i++) {
+        if (inodo->i_nbloque[i] != NULL_BLOQUE) {
+            ext_bytemaps->bmap_bloques[inodo->i_nbloque[i]] = 0;
+            ext_superblock->s_free_blocks_count++;
+            inodo->i_nbloque[i] = NULL_BLOQUE;
+        }
+    }
+
+    inodo->size_fichero = 0;
+    ext_bytemaps->bmap_inodos[ninodo] = 0;
+    ext_superblock->s_free_inodes_count++;
+
+    strcpy(directorio[pos].dir_nfich, "");
+    directorio[pos].dir_inodo = NULL_INODO;
     return 0;
 }
 
