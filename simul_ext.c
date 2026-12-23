@@ -9,7 +9,9 @@
 
 #define LONGITUD_COMANDO 100
 
+void Printbytemaps(EXT_BYTE_MAPS *ext_bytemaps);
 int ComprobarComando(char *strcomando, char *orden, char *argumento1, char *argumento2);
+void LeeSuperBloque(EXT_SIMPLE_SUPERBLOCK *psup);
 void Grabarinodosydirectorio(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos, FILE *fich);
 void GrabarByteMaps(EXT_BYTE_MAPS *ext_bytemaps, FILE *fich);
 void GrabarSuperBloque(EXT_SIMPLE_SUPERBLOCK *ext_superblock, FILE *fich);
@@ -60,6 +62,16 @@ int main()
                 strcpy(comando, "salir");
         } while (ComprobarComando(comando, orden, argumento1, argumento2) != 0);
 
+        // Estos comandos no modifican nada, no hace falta grabar
+        if (strcmp(orden, "info") == 0) {
+            LeeSuperBloque(&ext_superblock);
+            continue;
+        }
+        if (strcmp(orden, "bytemaps") == 0) {
+            Printbytemaps(&ext_bytemaps);
+            continue;
+        }
+
         // Con salir se graba todo y se cierra el fichero
         if (strcmp(orden, "salir") == 0) {
             Grabarinodosydirectorio(directorio, &ext_blq_inodos, fent);
@@ -85,10 +97,11 @@ int ComprobarComando(char *strcomando, char *orden, char *argumento1, char *argu
     for (i = 0; orden[i] != '\0'; i++)
         orden[i] = tolower((unsigned char)orden[i]);
 
-    if (strcmp(orden, "salir") == 0)
+    if (strcmp(orden, "info") == 0 || strcmp(orden, "bytemaps") == 0 ||
+        strcmp(orden, "salir") == 0)
         necesarios = 1;
     else {
-        printf("ERROR: Comando ilegal [salir]\n");
+        printf("ERROR: Comando ilegal [bytemaps,info,salir]\n");
         return 1;
     }
 
@@ -97,6 +110,31 @@ int ComprobarComando(char *strcomando, char *orden, char *argumento1, char *argu
         return 1;
     }
     return 0;
+}
+
+/* Comando info */
+void LeeSuperBloque(EXT_SIMPLE_SUPERBLOCK *psup)
+{
+    printf("Bloque %u Bytes\n", psup->s_block_size);
+    printf("inodos particion = %u\n", psup->s_inodes_count);
+    printf("inodos libres = %u\n", psup->s_free_inodes_count);
+    printf("Bloques particion = %u\n", psup->s_blocks_count);
+    printf("Bloques libres = %u\n", psup->s_free_blocks_count);
+    printf("Primer bloque de datos = %u\n", psup->s_first_data_block);
+}
+
+/* Comando bytemaps: todos los inodos y los 25 primeros bloques */
+void Printbytemaps(EXT_BYTE_MAPS *ext_bytemaps)
+{
+    int i;
+
+    printf("Inodos :");
+    for (i = 0; i < MAX_INODOS; i++)
+        printf("%d ", ext_bytemaps->bmap_inodos[i]);
+    printf("\nBloques [0-25] :");
+    for (i = 0; i < 25; i++)
+        printf("%d ", ext_bytemaps->bmap_bloques[i]);
+    printf("\n");
 }
 
 /* Funciones de grabación: cada una se coloca en su bloque y escribe */
