@@ -12,6 +12,7 @@
 void Printbytemaps(EXT_BYTE_MAPS *ext_bytemaps);
 int ComprobarComando(char *strcomando, char *orden, char *argumento1, char *argumento2);
 void LeeSuperBloque(EXT_SIMPLE_SUPERBLOCK *psup);
+void Directorio(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos);
 void Grabarinodosydirectorio(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos, FILE *fich);
 void GrabarByteMaps(EXT_BYTE_MAPS *ext_bytemaps, FILE *fich);
 void GrabarSuperBloque(EXT_SIMPLE_SUPERBLOCK *ext_superblock, FILE *fich);
@@ -71,6 +72,10 @@ int main()
             Printbytemaps(&ext_bytemaps);
             continue;
         }
+        if (strcmp(orden, "dir") == 0) {
+            Directorio(directorio, &ext_blq_inodos);
+            continue;
+        }
 
         // Con salir se graba todo y se cierra el fichero
         if (strcmp(orden, "salir") == 0) {
@@ -98,10 +103,10 @@ int ComprobarComando(char *strcomando, char *orden, char *argumento1, char *argu
         orden[i] = tolower((unsigned char)orden[i]);
 
     if (strcmp(orden, "info") == 0 || strcmp(orden, "bytemaps") == 0 ||
-        strcmp(orden, "salir") == 0)
+        strcmp(orden, "dir") == 0 || strcmp(orden, "salir") == 0)
         necesarios = 1;
     else {
-        printf("ERROR: Comando ilegal [bytemaps,info,salir]\n");
+        printf("ERROR: Comando ilegal [bytemaps,dir,info,salir]\n");
         return 1;
     }
 
@@ -135,6 +140,25 @@ void Printbytemaps(EXT_BYTE_MAPS *ext_bytemaps)
     for (i = 0; i < 25; i++)
         printf("%d ", ext_bytemaps->bmap_bloques[i]);
     printf("\n");
+}
+
+/* Comando dir */
+void Directorio(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos)
+{
+    int i, j;
+    EXT_SIMPLE_INODE *inodo;
+
+    for (i = 1; i < MAX_FICHEROS; i++) {
+        if (directorio[i].dir_inodo == NULL_INODO)
+            continue;
+        inodo = &inodos->blq_inodos[directorio[i].dir_inodo];
+        printf("%-15s tamaño:%-9u inodo:%d bloques:", directorio[i].dir_nfich,
+               inodo->size_fichero, directorio[i].dir_inodo);
+        for (j = 0; j < MAX_NUMS_BLOQUE_INODO; j++)
+            if (inodo->i_nbloque[j] != NULL_BLOQUE)
+                printf(" %d", inodo->i_nbloque[j]);
+        printf("\n");
+    }
 }
 
 /* Funciones de grabación: cada una se coloca en su bloque y escribe */
