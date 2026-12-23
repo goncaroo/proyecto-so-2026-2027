@@ -13,7 +13,9 @@ void Printbytemaps(EXT_BYTE_MAPS *ext_bytemaps);
 int ComprobarComando(char *strcomando, char *orden, char *argumento1, char *argumento2);
 void LeeSuperBloque(EXT_SIMPLE_SUPERBLOCK *psup);
 int BuscaFich(EXT_ENTRADA_DIR *directorio, char *nombre);
+int NombreValido(EXT_ENTRADA_DIR *directorio, char *nombre);
 void Directorio(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos);
+int Renombrar(EXT_ENTRADA_DIR *directorio, char *nombreantiguo, char *nombrenuevo);
 int Imprimir(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos,
              EXT_DATOS *memdatos, char *nombre);
 void Grabarinodosydirectorio(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos, FILE *fich);
@@ -34,6 +36,7 @@ int main()
     EXT_ENTRADA_DIR directorio[MAX_FICHEROS];
     EXT_DATOS memdatos[MAX_BLOQUES_DATOS];
     EXT_DATOS datosfich[MAX_BLOQUES_PARTICION];
+    int error;
     FILE *fent;
 
     // Lectura del fichero completo de una sola vez
@@ -84,11 +87,20 @@ int main()
             continue;
         }
 
-        // Con salir se graba todo y se cierra el fichero
-        if (strcmp(orden, "salir") == 0) {
+        error = 0;
+        if (strcmp(orden, "rename") == 0)
+            error = Renombrar(directorio, argumento1, argumento2);
+
+        // Escritura de metadatos en el comando rename
+        if (error == 0) {
             Grabarinodosydirectorio(directorio, &ext_blq_inodos, fent);
             GrabarByteMaps(&ext_bytemaps, fent);
             GrabarSuperBloque(&ext_superblock, fent);
+            fflush(fent);
+        }
+
+        // Con salir ya se han escrito los metadatos, faltan los datos y cerrar
+        if (strcmp(orden, "salir") == 0) {
             GrabarDatos(memdatos, fent);
             fclose(fent);
             return 0;
@@ -114,8 +126,10 @@ int ComprobarComando(char *strcomando, char *orden, char *argumento1, char *argu
         necesarios = 1;
     else if (strcmp(orden, "imprimir") == 0)
         necesarios = 2;
+    else if (strcmp(orden, "rename") == 0)
+        necesarios = 3;
     else {
-        printf("ERROR: Comando ilegal [bytemaps,dir,info,imprimir,salir]\n");
+        printf("ERROR: Comando ilegal [bytemaps,dir,info,imprimir,rename,salir]\n");
         return 1;
     }
 
@@ -165,6 +179,20 @@ int BuscaFich(EXT_ENTRADA_DIR *directorio, char *nombre)
     return -1;
 }
 
+/* Comprueba que un nombre se puede usar para un fichero nuevo (rename) */
+int NombreValido(EXT_ENTRADA_DIR *directorio, char *nombre)
+{
+    if (BuscaFich(directorio, nombre) != -1 || strcmp(nombre, ".") == 0) {
+        printf("ERROR: El fichero %s ya existe\n", nombre);
+        return 0;
+    }
+    if (strlen(nombre) >= LEN_NFICH) {
+        printf("ERROR: El nombre no puede tener mas de %d caracteres\n", LEN_NFICH - 1);
+        return 0;
+    }
+    return 1;
+}
+
 /* Comando dir */
 void Directorio(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos)
 {
@@ -182,6 +210,22 @@ void Directorio(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos)
                 printf(" %d", inodo->i_nbloque[j]);
         printf("\n");
     }
+}
+
+/* Comando rename: solo cambia el nombre en el directorio */
+int Renombrar(EXT_ENTRADA_DIR *directorio, char *nombreantiguo, char *nombrenuevo)
+{
+    int pos = BuscaFich(directorio, nombreantiguo);
+
+    if (pos == -1) {
+        printf("ERROR: Fichero %s no encontrado\n", nombreantiguo);
+        return -1;
+    }
+    if (!NombreValido(directorio, nombrenuevo))
+        return -1;
+
+    strcpy(directorio[pos].dir_nfich, nombrenuevo);
+    return 0;
 }
 
 /* Comando imprimir: junta los bloques en el orden del inodo y los muestra */
