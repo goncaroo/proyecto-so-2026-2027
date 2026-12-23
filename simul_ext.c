@@ -21,6 +21,9 @@ int Imprimir(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos,
 int Borrar(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos,
            EXT_BYTE_MAPS *ext_bytemaps, EXT_SIMPLE_SUPERBLOCK *ext_superblock,
            char *nombre);
+int Copiar(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos,
+           EXT_BYTE_MAPS *ext_bytemaps, EXT_SIMPLE_SUPERBLOCK *ext_superblock,
+           EXT_DATOS *memdatos, char *nombreorigen, char *nombredestino);
 void Grabarinodosydirectorio(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos, FILE *fich);
 void GrabarByteMaps(EXT_BYTE_MAPS *ext_bytemaps, FILE *fich);
 void GrabarSuperBloque(EXT_SIMPLE_SUPERBLOCK *ext_superblock, FILE *fich);
@@ -40,6 +43,7 @@ int main()
     EXT_DATOS memdatos[MAX_BLOQUES_DATOS];
     EXT_DATOS datosfich[MAX_BLOQUES_PARTICION];
     int error;
+    int grabardatos = 0;
     FILE *fent;
 
     // Lectura del fichero completo de una sola vez
@@ -96,14 +100,22 @@ int main()
         if (strcmp(orden, "remove") == 0)
             error = Borrar(directorio, &ext_blq_inodos, &ext_bytemaps, &ext_superblock,
                            argumento1);
+        if (strcmp(orden, "copy") == 0) {
+            error = Copiar(directorio, &ext_blq_inodos, &ext_bytemaps, &ext_superblock,
+                           memdatos, argumento1, argumento2);
+            grabardatos = 1;
+        }
 
-        // Escritura de metadatos en comandos rename y remove
+        // Escritura de metadatos en comandos rename, remove, copy
         if (error == 0) {
             Grabarinodosydirectorio(directorio, &ext_blq_inodos, fent);
             GrabarByteMaps(&ext_bytemaps, fent);
             GrabarSuperBloque(&ext_superblock, fent);
+            if (grabardatos)
+                GrabarDatos(memdatos, fent);
             fflush(fent);
         }
+        grabardatos = 0;
 
         // Con salir ya se han escrito los metadatos, faltan los datos y cerrar
         if (strcmp(orden, "salir") == 0) {
@@ -132,10 +144,10 @@ int ComprobarComando(char *strcomando, char *orden, char *argumento1, char *argu
         necesarios = 1;
     else if (strcmp(orden, "imprimir") == 0 || strcmp(orden, "remove") == 0)
         necesarios = 2;
-    else if (strcmp(orden, "rename") == 0)
+    else if (strcmp(orden, "rename") == 0 || strcmp(orden, "copy") == 0)
         necesarios = 3;
     else {
-        printf("ERROR: Comando ilegal [bytemaps,dir,info,imprimir,rename,remove,salir]\n");
+        printf("ERROR: Comando ilegal [bytemaps,copy,dir,info,imprimir,rename,remove,salir]\n");
         return 1;
     }
 
@@ -185,7 +197,7 @@ int BuscaFich(EXT_ENTRADA_DIR *directorio, char *nombre)
     return -1;
 }
 
-/* Comprueba que un nombre se puede usar para un fichero nuevo (rename) */
+/* Comprueba que un nombre se puede usar para un fichero nuevo (rename y copy) */
 int NombreValido(EXT_ENTRADA_DIR *directorio, char *nombre)
 {
     if (BuscaFich(directorio, nombre) != -1 || strcmp(nombre, ".") == 0) {
@@ -290,6 +302,72 @@ int Borrar(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos,
 
     strcpy(directorio[pos].dir_nfich, "");
     directorio[pos].dir_inodo = NULL_INODO;
+    return 0;
+}
+
+/* Comando copy */
+int Copiar(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos,
+           EXT_BYTE_MAPS *ext_bytemaps, EXT_SIMPLE_SUPERBLOCK *ext_superblock,
+           EXT_DATOS *memdatos, char *nombreorigen, char *nombredestino)
+{
+    EXT_SIMPLE_INODE *origen, *destino;
+    int i, entrada, ninodo, nbloque;
+    unsigned int nbloques = 0;
+    int pos = BuscaFich(directorio, nombreorigen);
+
+    if (pos == -1) {
+        printf("ERROR: Fichero %s no encontrado\n", nombreorigen);
+        return -1;
+    }
+    if (!NombreValido(directorio, nombredestino))
+        return -1;
+
+    // Primera entrada vacía del directorio y primer inodo libre
+    entrada = 1;
+    while (entrada < MAX_FICHEROS && directorio[entrada].dir_inodo != NULL_INODO)
+        entrada++;
+    ninodo = 0;
+    while (ninodo < MAX_INODOS && ext_bytemaps->bmap_inodos[ninodo] != 0)
+        ninodo++;
+    if (entrada == MAX_FICHEROS || ninodo == MAX_INODOS) {
+        printf("ERROR: No caben mas ficheros\n");
+        return -1;
+    }
+
+    origen = &inodos->blq_inodos[directorio[pos].dir_inodo];
+    destino = &inodos->blq_inodos[ninodo];
+
+    // Miramos si hay sitio antes de empezar para no dejar una copia a medias
+    for (i = 0; i < MAX_NUMS_BLOQUE_INODO; i++)
+        if (origen->i_nbloque[i] != NULL_BLOQUE)
+            nbloques++;
+    if (nbloques > ext_superblock->s_free_blocks_count) {
+        printf("ERROR: No hay bloques libres suficientes\n");
+        return -1;
+    }
+
+    ext_bytemaps->bmap_inodos[ninodo] = 1;
+    ext_superblock->s_free_inodes_count--;
+    destino->size_fichero = origen->size_fichero;
+
+    nbloque = PRIM_BLOQUE_DATOS;
+    for (i = 0; i < MAX_NUMS_BLOQUE_INODO; i++) {
+        if (origen->i_nbloque[i] == NULL_BLOQUE) {
+            destino->i_nbloque[i] = NULL_BLOQUE;
+            continue;
+        }
+        // Los bloques anteriores a nbloque ya están ocupados, seguimos desde ahí
+        while (ext_bytemaps->bmap_bloques[nbloque] != 0)
+            nbloque++;
+        memcpy(&memdatos[nbloque - PRIM_BLOQUE_DATOS],
+               &memdatos[origen->i_nbloque[i] - PRIM_BLOQUE_DATOS], SIZE_BLOQUE);
+        ext_bytemaps->bmap_bloques[nbloque] = 1;
+        ext_superblock->s_free_blocks_count--;
+        destino->i_nbloque[i] = nbloque;
+    }
+
+    strcpy(directorio[entrada].dir_nfich, nombredestino);
+    directorio[entrada].dir_inodo = ninodo;
     return 0;
 }
 
