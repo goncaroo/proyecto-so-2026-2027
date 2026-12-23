@@ -12,7 +12,10 @@
 void Printbytemaps(EXT_BYTE_MAPS *ext_bytemaps);
 int ComprobarComando(char *strcomando, char *orden, char *argumento1, char *argumento2);
 void LeeSuperBloque(EXT_SIMPLE_SUPERBLOCK *psup);
+int BuscaFich(EXT_ENTRADA_DIR *directorio, char *nombre);
 void Directorio(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos);
+int Imprimir(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos,
+             EXT_DATOS *memdatos, char *nombre);
 void Grabarinodosydirectorio(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos, FILE *fich);
 void GrabarByteMaps(EXT_BYTE_MAPS *ext_bytemaps, FILE *fich);
 void GrabarSuperBloque(EXT_SIMPLE_SUPERBLOCK *ext_superblock, FILE *fich);
@@ -76,6 +79,10 @@ int main()
             Directorio(directorio, &ext_blq_inodos);
             continue;
         }
+        if (strcmp(orden, "imprimir") == 0) {
+            Imprimir(directorio, &ext_blq_inodos, memdatos, argumento1);
+            continue;
+        }
 
         // Con salir se graba todo y se cierra el fichero
         if (strcmp(orden, "salir") == 0) {
@@ -105,8 +112,10 @@ int ComprobarComando(char *strcomando, char *orden, char *argumento1, char *argu
     if (strcmp(orden, "info") == 0 || strcmp(orden, "bytemaps") == 0 ||
         strcmp(orden, "dir") == 0 || strcmp(orden, "salir") == 0)
         necesarios = 1;
+    else if (strcmp(orden, "imprimir") == 0)
+        necesarios = 2;
     else {
-        printf("ERROR: Comando ilegal [bytemaps,dir,info,salir]\n");
+        printf("ERROR: Comando ilegal [bytemaps,dir,info,imprimir,salir]\n");
         return 1;
     }
 
@@ -142,6 +151,20 @@ void Printbytemaps(EXT_BYTE_MAPS *ext_bytemaps)
     printf("\n");
 }
 
+/* Devuelve la posición del fichero en el directorio o -1 si no está.
+   Empieza en 1 porque la entrada 0 es el propio directorio */
+int BuscaFich(EXT_ENTRADA_DIR *directorio, char *nombre)
+{
+    int i;
+
+    for (i = 1; i < MAX_FICHEROS; i++) {
+        if (directorio[i].dir_inodo != NULL_INODO &&
+            strcmp(directorio[i].dir_nfich, nombre) == 0)
+            return i;
+    }
+    return -1;
+}
+
 /* Comando dir */
 void Directorio(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos)
 {
@@ -159,6 +182,32 @@ void Directorio(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos)
                 printf(" %d", inodo->i_nbloque[j]);
         printf("\n");
     }
+}
+
+/* Comando imprimir: junta los bloques en el orden del inodo y los muestra */
+int Imprimir(EXT_ENTRADA_DIR *directorio, EXT_BLQ_INODOS *inodos,
+             EXT_DATOS *memdatos, char *nombre)
+{
+    char texto[MAX_NUMS_BLOQUE_INODO * SIZE_BLOQUE + 1];
+    EXT_SIMPLE_INODE *inodo;
+    int i;
+    int pos = BuscaFich(directorio, nombre);
+
+    if (pos == -1) {
+        printf("ERROR: Fichero %s no encontrado\n", nombre);
+        return -1;
+    }
+    inodo = &inodos->blq_inodos[directorio[pos].dir_inodo];
+
+    // memdatos[0] es el bloque 4 de la partición, por eso se resta PRIM_BLOQUE_DATOS
+    for (i = 0; i < MAX_NUMS_BLOQUE_INODO && inodo->i_nbloque[i] != NULL_BLOQUE; i++)
+        memcpy(&texto[i * SIZE_BLOQUE], &memdatos[inodo->i_nbloque[i] - PRIM_BLOQUE_DATOS],
+               SIZE_BLOQUE);
+
+    // El último bloque no suele estar lleno, el texto acaba en size_fichero
+    texto[inodo->size_fichero] = '\0';
+    puts(texto);
+    return 0;
 }
 
 /* Funciones de grabación: cada una se coloca en su bloque y escribe */
